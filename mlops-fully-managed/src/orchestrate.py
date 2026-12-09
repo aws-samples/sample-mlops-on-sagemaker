@@ -276,6 +276,35 @@ def topo_order(children, parents):
     return order
 
 
+def gated_evaluations(node, parents):
+    """
+    The evaluation nodes a node is gated on: the parents of each gate.* parent
+    """
+    return [
+        evaluation
+        for parent in parents.get(node, [])
+        if parent.startswith("gate")
+        for evaluation in parents.get(parent, [])
+    ]
+
+
+def lineage_parents(node, parents):
+    """
+    The parents a register node's model comes from
+
+    A gate and the evaluation it reads only judge the model, so when a register node sits
+    behind a gate, this looks through both to the step that produced the model
+    """
+    lineage = []
+    for parent in parents.get(node, []):
+        if parent.startswith("gate"):
+            for evaluation in parents.get(parent, []):
+                lineage.extend(parents.get(evaluation, []))
+        else:
+            lineage.append(parent)
+    return lineage
+
+
 def train_node_for(node, parents, orchestrate_env_config):
     """
     The training node from which a register node takes its model artifact, image and experiment
@@ -284,7 +313,7 @@ def train_node_for(node, parents, orchestrate_env_config):
     training step (like an eval step sitting between the two)
     """
     train_parents = [
-        parent for parent in parents.get(node, []) if parent.startswith("train")
+        parent for parent in lineage_parents(node, parents) if parent.startswith("train")
     ]
     if len(train_parents) > 1:
         raise ValueError(
@@ -360,7 +389,7 @@ def training_job_source(node, train_node, parents, steps_dict, node_configs):
             steps_dict[train_node].properties.TrainingJobName,
             node_configs[train_node]["mlflow_experiment_name"],
         )
-    for parent in parents.get(node, []):
+    for parent in lineage_parents(node, parents):
         parent_step = steps_dict.get(parent)
         property_files = getattr(parent_step, "property_files", None)
         if property_files:
@@ -511,22 +540,31 @@ def process_node(
     return step, node_config
 
 
-def evaluation_node_for(node, children, node_configs):
+def evaluation_node_for(node, children, parents, node_configs):
     """
-    The process child of a register node that scores its package and publishes the result
+    The process node that scores a register node's model and publishes the result
 
-    Recognized by its metadata channel which is where the "Model Card Lambda" reads the evaluation from
+    Either a child that scores the registered package, or the evaluation a gate in front of the
+    register node reads, which scores the model before it is registered. A child wins, since it
+    scores the package the card is attached to. Recognized by its metadata channel which is
+    where the "Model Card Lambda" reads the evaluation from
     """
-    evaluation_nodes = [
-        child
-        for child in children.get(node, [])
-        if child.startswith("process")
-        and node_configs[child].get("metadata_output_s3_path")
-    ]
+
+    def evaluations(candidates):
+        return [
+            candidate
+            for candidate in candidates
+            if candidate.startswith("process")
+            and node_configs[candidate].get("metadata_output_s3_path")
+        ]
+
+    evaluation_nodes = evaluations(children.get(node, [])) or evaluations(
+        gated_evaluations(node, parents)
+    )
     if len(evaluation_nodes) > 1:
         raise ValueError(
-            f"{node} has more than one evaluation step as a child ({evaluation_nodes}), so "
-            "which one goes on the model card is ambiguous"
+            f"{node} has more than one evaluation step ({evaluation_nodes}), so which one "
+            "goes on the model card is ambiguous"
         )
     return evaluation_nodes[0] if evaluation_nodes else None
 
@@ -739,7 +777,9 @@ def run_pipeline(env=False):
             and orchestrate_env_config.get("lambda_mlflow_image_uri")
             and training_job_name is not None
         ):
-            evaluation_node = evaluation_node_for(node, children, node_configs)
+            evaluation_node = evaluation_node_for(
+                node, children, parents, node_configs
+            )
             steps_dict = patch_pipeline_for_model_card(
                 steps_dict,
                 node,

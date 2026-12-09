@@ -1,9 +1,10 @@
 #!/usr/bin/env python
 """
-Score the registered model on the held-out test split
+Score the candidate model on the held-out test split
 
 Two tasks:
-  1. Pull the model package the register step created, load its artifact, and
+  1. Load the model artifact, either straight from S3 (when this runs before
+     registration) or from the model package a register step created, and
      compute test metrics over the whole test split
   2. Publish the metrics on the metadata channel which the Model Card Lambda
      reads to fill in the card's evaluation details
@@ -43,6 +44,7 @@ def parse_args():
     parser = argparse.ArgumentParser()
 
     parser.add_argument("--input_dir", type=str, default="/opt/ml/processing/raw")
+    parser.add_argument("--model_data_s3_uri", type=str, default=None)
     # Appended by the engine from the parent register step at execution time
     parser.add_argument("--model_package_arn", type=str, default=None)
     # Fallback when run on its own: the newest version in this group
@@ -166,12 +168,18 @@ def write_metadata(metadata_dir, metadata):
 
 
 def start(args):
-    sm_client = boto3.client("sagemaker")
-    model_package_arn = resolve_model_package(
-        sm_client, args.model_package_arn, args.model_package_group_name
-    )
-    model_s3_uri = model_data_s3_uri(sm_client, model_package_arn)
-    logger.info(f"Evaluating {model_package_arn} ({model_s3_uri})")
+    if args.model_data_s3_uri and not args.model_package_arn:
+        # Not registered yet; a later register step decides that on these metrics
+        model_package_arn = None
+        model_s3_uri = args.model_data_s3_uri
+        logger.info(f"Evaluating {model_s3_uri}")
+    else:
+        sm_client = boto3.client("sagemaker")
+        model_package_arn = resolve_model_package(
+            sm_client, args.model_package_arn, args.model_package_group_name
+        )
+        model_s3_uri = model_data_s3_uri(sm_client, model_package_arn)
+        logger.info(f"Evaluating {model_package_arn} ({model_s3_uri})")
 
     estimator, feature_names = load_model(model_s3_uri)
     df = read_test_split(args.input_dir)
@@ -204,12 +212,10 @@ def start(args):
     )
 
     # The reporting step reads these back off this run
-    mlflow.log_params(
-        {
-            "model_package_arn": model_package_arn,
-            "model_data_s3_uri": model_s3_uri,
-        }
-    )
+    params = {"model_data_s3_uri": model_s3_uri}
+    if model_package_arn:
+        params["model_package_arn"] = model_package_arn
+    mlflow.log_params(params)
     mlflow.log_metrics(metrics)
 
 

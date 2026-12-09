@@ -3,11 +3,11 @@ pipeline_description: GHCN daily high temperature pipeline
 
 #   process.ghcn ---> train.xgboost -------> process.select_model
 #                \                        /         |
-#                 -> train.random_forest    register.climatology
-#                                                   |
-#                                           process.evaluation
+#                 -> train.random_forest    process.evaluation
 #                                                   |
 #                                            gate.evaluation
+#                                                   |
+#                                          register.climatology
 #                                                   |
 #                                         deploy.climatology-batch
 #                                                   |
@@ -21,12 +21,12 @@ pipeline_definition:
   "train.random_forest.yaml":
     - "process.select_model.yaml"
   "process.select_model.yaml":
-    - "register.climatology.yaml"
-  "register.climatology.yaml":
     - "process.evaluation.yaml"
   "process.evaluation.yaml":
     - "gate.evaluation.yaml"
   "gate.evaluation.yaml":
+    - "register.climatology.yaml"
+  "register.climatology.yaml":
     - "deploy.climatology-batch.yaml"
   "deploy.climatology-batch.yaml":
     - "process.report.yaml"

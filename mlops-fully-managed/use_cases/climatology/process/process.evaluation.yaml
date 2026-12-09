@@ -12,9 +12,11 @@ metadata_output_s3_path: "s3://amzn-s3-demo-bucket/climatology/evaluation/metada
 # Code
 source_code_dir: ./process/evaluation
 
-# The model comes from the registry and our wrapper code appends --model_package_arn from the parent register step
+# If evaluation runs after a register step, the engine appends --model_package_arn from that step,
+# which takes precedence over --model_data_s3_uri
 source_code_entry_point_command: >-
   python evaluate_model.py
+  --model_data_s3_uri s3://amzn-s3-demo-bucket/climatology/best-model/model.tar.gz
 
 # Compute
 image_uri: 246618743249.dkr.ecr.us-west-2.amazonaws.com/sagemaker-scikit-learn:1.9-0

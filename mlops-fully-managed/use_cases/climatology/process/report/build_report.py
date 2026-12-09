@@ -165,6 +165,22 @@ def build_markdown(predictions, run, test_run, metrics):
 
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
+    # Only set when the evaluation scored a registered package rather than the
+    # staged artifact ahead of registration
+    model_package_arn = test_run.get("params.model_package_arn")
+    if model_package_arn is not None and pd.isna(model_package_arn):
+        model_package_arn = None
+    scored_with = (
+        "registered model package"
+        if model_package_arn
+        else "selected model before it was registered"
+    )
+    evaluated_row = (
+        f"| Model package | `{model_package_arn}` |"
+        if model_package_arn
+        else f'| Evaluated artifact | `{field(test_run, "params.model_data_s3_uri")}` |'
+    )
+
     return f"""# Climatology Pipeline Report
 
 Generated {generated_at}
@@ -182,7 +198,7 @@ Generated {generated_at}
 ## Test set
 
 Scored in-process by the evaluation step on the full test split, using the
-registered model package.
+{scored_with}.
 
 | | |
 | --- | --- |
@@ -209,7 +225,7 @@ The winner was **`{best_model}`**, with the following validation metrics:
 | Training job | `{field(run, "params.best_model_training_job")}` |
 | Model artifact | `{field(run, "params.best_model_artifact")}` |
 | Scored artifact | `{field(run, "params.best_model_staged_artifact")}` |
-| Model package | `{field(test_run, "params.model_package_arn")}` |
+{evaluated_row}
 | Select MLflow run | `{field(run, "run_id")}` |
 | Evaluation MLflow run | `{field(test_run, "run_id")}` |
 """
@@ -243,6 +259,7 @@ def start(args):
             "selection_run_id": field(run, "run_id"),
             "evaluation_run_id": field(test_run, "run_id"),
             "model_package_arn": field(test_run, "params.model_package_arn"),
+            "evaluated_model_s3_uri": field(test_run, "params.model_data_s3_uri"),
         }
     )
     mlflow.log_metrics(metrics)
